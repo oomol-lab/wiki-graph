@@ -6,9 +6,11 @@ the runtime-neutral APIs from `wiki-graph-core`.
 
 Requires Node.js `>=22.12.0`.
 
-PCEX source conversion accepts format versions 1–5. Version 5 image titles,
-content, and captions retain their asset-level PDF page/bbox provenance;
-conversion reads the source archive without rewriting or upgrading it.
+PCEX source conversion accepts PDF-source archives in format versions 1–13.
+Image titles, content, and captions retain asset-level PDF page and bounding-box
+provenance. Versions 11–13 use explicit source TOC labels when present and fall
+back to chapter headings for empty labels. Conversion reads the source archive
+in place and uses its source chapters and source TOC.
 
 ```bash
 npm install wiki-graph-sdk
