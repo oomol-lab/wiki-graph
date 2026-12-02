@@ -46,6 +46,7 @@ interface Chapter {
 
 interface PcexTocItem {
   readonly id: string;
+  readonly title: string | undefined;
   readonly children: readonly PcexTocItem[];
 }
 
@@ -113,10 +114,10 @@ class PcexSection implements SourceSection {
 class PcexDocument implements SourceDocument {
   readonly #artifact: SourceArtifactInput;
   readonly #sections: readonly PcexSectionDefinition[];
-  readonly #meta: ReturnType<typeof readManifest>;
+  readonly #meta: ReturnType<typeof readManifest>["metadata"];
   public constructor(
     artifact: SourceArtifactInput,
-    meta: ReturnType<typeof readManifest>,
+    meta: ReturnType<typeof readManifest>["metadata"],
     sections: readonly PcexSectionDefinition[],
   ) {
     this.#artifact = artifact;
@@ -151,12 +152,12 @@ export class PcexSourceAdapter implements SourceAdapter {
     const archive = await PcexArchive.open(file);
     try {
       requireEntries(archive);
-      const manifest = readManifest(
+      const { formatVersion, metadata } = readManifest(
         JSON.parse(await archive.readText("manifest.json")) as unknown,
       );
       const pages = readPages(await archive.readText("pages.xml"));
       const toc = archive.hasEntry("toc.xml")
-        ? readToc(await archive.readText("toc.xml"))
+        ? readToc(await archive.readText("toc.xml"), formatVersion >= 11)
         : undefined;
       const chapterPaths = archive
         .listEntries()
@@ -176,7 +177,7 @@ export class PcexSourceAdapter implements SourceAdapter {
         ...(pdfName === undefined ? {} : { name: pdfName }),
       };
       return await operation(
-        new PcexDocument(artifact, manifest, buildSections(chapters, toc)),
+        new PcexDocument(artifact, metadata, buildSections(chapters, toc)),
       );
     } finally {
       await archive.close();
@@ -196,15 +197,19 @@ function requireEntries(archive: PcexArchive): void {
 function readManifest(value: unknown) {
   if (
     !isRecord(value) ||
+    typeof value.format_version !== "number" ||
     !Number.isInteger(value.format_version) ||
-    (value.format_version as number) < 1 ||
-    (value.format_version as number) > 5 ||
+    value.format_version < 1 ||
+    value.format_version > 13 ||
     !isRecord(value.document)
   ) {
     throw new Error("PCEX manifest.json is invalid or unsupported.");
   }
+  if (value.format_version === 13 && value.source_format !== "pdf") {
+    throw new Error("PCEX v13 requires PDF source geometry.");
+  }
   const document = value.document;
-  return {
+  const metadata = {
     version: 1 as const,
     sourceFormat: "pdf" as const,
     title: optionalString(document.title),
@@ -225,6 +230,7 @@ function readManifest(value: unknown) {
     publishedAt: optionalString(document.publication_date),
     description: optionalString(document.description),
   };
+  return { formatVersion: value.format_version, metadata };
 }
 
 function readPages(xml: string): ReadonlyMap<number, PageSize> {
@@ -262,24 +268,31 @@ function readChapter(
   };
 }
 
-function readToc(xml: string): readonly PcexTocItem[] {
+function readToc(xml: string, hasTitles: boolean): readonly PcexTocItem[] {
   const root = parseXml(xml);
   if (root.name !== "toc") {
     throw new Error("PCEX toc.xml must have a toc root element.");
   }
 
-  return findChildren(root, "item").map((item) => readTocItem(item));
+  return findChildren(root, "item").map((item) => readTocItem(item, hasTitles));
 }
 
-function readTocItem(element: XmlElement): PcexTocItem {
+function readTocItem(element: XmlElement, hasTitles: boolean): PcexTocItem {
   const id = getAttribute(element, "id");
   if (id === undefined || !/^\d+$/u.test(id)) {
     throw new Error("PCEX toc item id must be an integer.");
   }
 
+  const label = getAttribute(element, "title");
+  if (hasTitles && label === undefined) {
+    throw new Error("PCEX toc item is missing its title.");
+  }
   return {
     id,
-    children: findChildren(element, "item").map((child) => readTocItem(child)),
+    title: hasTitles ? normalizeOptional(label) : undefined,
+    children: findChildren(element, "item").map((child) =>
+      readTocItem(child, hasTitles),
+    ),
   };
 }
 
@@ -315,11 +328,12 @@ function buildSections(
       throw new Error(`PCEX toc item ${item.id} has no matching chapter.`);
     }
     if (chapter !== undefined) referenced.add(item.id);
+    const title = item.title ?? chapter?.title;
     return {
       ...(chapter === undefined ? {} : { chapter }),
       children: item.children.map(createTocSection),
       id: chapter?.id ?? `toc:${item.id}`,
-      ...(chapter?.title === undefined ? {} : { title: chapter.title }),
+      ...(title === undefined ? {} : { title }),
     };
   };
 
