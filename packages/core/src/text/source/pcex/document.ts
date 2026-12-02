@@ -114,10 +114,10 @@ class PcexSection implements SourceSection {
 class PcexDocument implements SourceDocument {
   readonly #artifact: SourceArtifactInput;
   readonly #sections: readonly PcexSectionDefinition[];
-  readonly #meta: ReturnType<typeof readManifest>;
+  readonly #meta: ReturnType<typeof readManifest>["metadata"];
   public constructor(
     artifact: SourceArtifactInput,
-    meta: ReturnType<typeof readManifest>,
+    meta: ReturnType<typeof readManifest>["metadata"],
     sections: readonly PcexSectionDefinition[],
   ) {
     this.#artifact = artifact;
